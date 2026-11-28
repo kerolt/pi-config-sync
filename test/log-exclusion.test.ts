@@ -108,8 +108,12 @@ test("init and two-machine sync retain local logs and transfer configuration", a
 		configFile,
 		'{"permissionReviewLog":true,"debugLog":false}\n',
 	);
-	await runSync(undefined, { auto: false, push: true }, { dir, gh });
-	await runSync(undefined, { auto: false, push: true }, { dir: second, gh });
+	await runSync(undefined, { auto: false, push: true, message: "" }, { dir, gh });
+	await runSync(
+		undefined,
+		{ auto: false, push: true, message: "" },
+		{ dir: second, gh },
+	);
 	assert.equal(
 		await fs.readFile(path.join(second, configFile), "utf8"),
 		await fs.readFile(path.join(dir, configFile), "utf8"),
@@ -154,7 +158,10 @@ test("force-staged logs are refused even when ignore rules are bypassed", async 
 	await runInit(remote, undefined, { dir, gh });
 	await write(dir, logFile, "audit\n");
 	await git(dir, "add", "-f", "--", logFile);
-	await assert.rejects(() => commitLocalChanges({ dir }), /REFUSED to commit/);
+	await assert.rejects(
+		() => commitLocalChanges({ dir }, ""),
+		/REFUSED to commit/,
+	);
 });
 
 test("a deletion commit can untrack a previously committed log without deleting it locally", async (t) => {
@@ -164,7 +171,7 @@ test("a deletion commit can untrack a previously committed log without deleting 
 	await git(dir, "add", "-f", "--", logFile);
 	await git(dir, "commit", "-m", "legacy log");
 	await git(dir, "rm", "--cached", "--", logFile);
-	assert.equal(await commitLocalChanges({ dir }), true);
+	assert.equal(await commitLocalChanges({ dir }, ""), true);
 	assert.equal((await git(dir, "ls-files", "--", logFile)).trim(), "");
 	assert.equal(await fs.readFile(path.join(dir, logFile), "utf8"), "audit\n");
 });
@@ -180,7 +187,7 @@ test("sync refuses a committed log even when the worktree is clean", async (t) =
 		() =>
 			runSync(
 				undefined,
-				{ auto: false, push: true, skipPull: true },
+				{ auto: false, push: true, skipPull: true, message: "" },
 				{ dir, gh },
 			),
 		/REFUSED to push/,
@@ -201,7 +208,7 @@ test("sync refuses unpushed log history even after a later deletion", async (t) 
 		() =>
 			runSync(
 				undefined,
-				{ auto: false, push: true, skipPull: true },
+				{ auto: false, push: true, skipPull: true, message: "" },
 				{ dir, gh },
 			),
 		/REFUSED to push/,
@@ -232,7 +239,11 @@ test("a deletion can sync when the old log history is already on origin", async 
 	await git(dir, "commit", "-m", "previously uploaded log");
 	await git(dir, "push");
 	await git(dir, "rm", "--cached", "--", logFile);
-	await runSync(undefined, { auto: false, push: true }, { dir, gh });
+	await runSync(
+		undefined,
+		{ auto: false, push: true, message: "" },
+		{ dir, gh },
+	);
 	assert.ok(
 		!(await git(remote, "ls-tree", "-r", "--name-only", "HEAD")).includes(
 			logFile,

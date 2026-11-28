@@ -27,6 +27,15 @@ export * from "./sync.ts";
 export * from "./types.ts";
 export * from "./util.ts";
 
+function parseCommitMessage(arg: string) {
+	const value = arg.trim();
+	if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"'))
+		throw new Error(
+			'commit message must be wrapped in double quotes, for example "this is a test message"',
+		);
+	return value.slice(1, -1).trim();
+}
+
 export default function gitSync(pi: ExtensionAPI) {
 	pi.registerCommand("gitsync", {
 		description:
@@ -45,23 +54,22 @@ export default function gitSync(pi: ExtensionAPI) {
 					if (command === "init") return runInit(arg, ctx);
 					if (command === "link") return runLink(arg, ctx);
 					if (command === "status") return showStatus(ctx);
-					if (command === "sync")
+					if (command === "sync" || command === "push") {
+						if (!rest.length)
+							throw new Error(
+								`/gitsync ${command} requires a commit message wrapped in double quotes; pass "" to use the automatic subject.`,
+							);
 						return runSync(ctx, {
 							auto: false,
 							push: true,
-							message: arg || undefined,
+							skipPull: command === "push",
+							message: parseCommitMessage(arg),
 						});
-					if (command === "push")
-						return runSync(ctx, {
-							auto: false,
-							push: true,
-							skipPull: true,
-							message: arg || undefined,
-						});
+					}
 					if (command === "pull")
-						return runSync(ctx, { auto: false, push: false });
+						return runSync(ctx, { auto: false, push: false, message: "" });
 					throw new Error(
-						"Unknown command. Usage: /gitsync [init|link|status|sync|push|pull] [commit message]",
+						"Unknown command. Usage: /gitsync [init|link|status|sync|push|pull] <double-quoted message for sync and push>",
 					);
 				});
 			} catch (error) {
@@ -74,7 +82,7 @@ export default function gitSync(pi: ExtensionAPI) {
 			try {
 				await withLock(ctx, async () => {
 					await writeState({ lastAutoSyncAt: new Date().toISOString() });
-					await runSync(ctx, { auto: true, push: true });
+					await runSync(ctx, { auto: true, push: true, message: "" });
 				});
 			} catch (error) {
 				notify(ctx, `git-sync skipped: ${message(error)}`, "warning");
@@ -89,7 +97,7 @@ export default function gitSync(pi: ExtensionAPI) {
 		try {
 			await withLock(ctx, async () => {
 				await prepareCommit(undefined, ctx);
-				await commitLocalChanges(undefined, undefined, ctx);
+				await commitLocalChanges(undefined, "", ctx);
 				await bestEffortPush();
 			});
 		} catch { }

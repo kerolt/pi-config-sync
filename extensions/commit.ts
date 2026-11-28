@@ -23,8 +23,8 @@ export async function prepareCommit(deps?: Deps, ctx?: Ctx) {
 }
 
 export async function commitLocalChanges(
-	deps?: Deps,
-	commitMessage?: string,
+	deps: Deps | undefined,
+	subject: string,
 	ctx?: Ctx,
 ) {
 	const dir = dirOf(deps);
@@ -52,7 +52,7 @@ export async function commitLocalChanges(
 	const suffix =
 		config.includeHostname === false ? "" : ` from ${os.hostname()}`;
 	await git(
-		["commit", "-m", commitMessage ?? `pi config: auto-sync${suffix}`],
+		["commit", "-m", subject || `pi config: auto-sync${suffix}`],
 		dir,
 	);
 	return true;

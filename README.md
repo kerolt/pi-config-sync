@@ -44,7 +44,7 @@ The filter is fail-open: a checkout on a machine without pi-config-sync still wo
 
 The filter script runs under the Node.js that runs pi. When pi ships as a single bundled executable (for example through mise), that executable cannot run the script, so the package uses the first `node` found on `PATH` instead and falls back to a disabled filter with a warning. Set `nodePath` in `git-sync.jsonc` to pin a specific Node.js binary; the git filter configuration is corrected on the next sync.
 
-Commits look like `pi config: auto-sync from <hostname>`. Pass a message to `/gitsync sync` or `/gitsync push` to use it as the commit subject for that run instead. Concurrent pi sessions coordinate through a pid-liveness lock, subagent child processes never sync, and a diverged repo aborts the rebase and asks you to resolve manually — nothing is ever forced.
+Commits look like `pi config: auto-sync from <hostname>`. `/gitsync sync` and `/gitsync push` require a message wrapped in double quotes, which becomes the commit subject verbatim (quotes removed), for example `"this is a test message"`; `""` keeps the automatic subject. Concurrent pi sessions coordinate through a pid-liveness lock, subagent child processes never sync, and a diverged repo aborts the rebase and asks you to resolve manually — nothing is ever forced.
 
 ## Commands
 
@@ -53,11 +53,11 @@ Commits look like `pi config: auto-sync from <hostname>`. Pass a message to `/gi
 | `/gitsync init [name\|owner/name\|url]` | Create and connect the first-machine repository |
 | `/gitsync link [name\|owner/name\|url]` | Connect another machine |
 | `/gitsync status` | Show repository and tracked-secret status |
-| `/gitsync sync [message]` | Commit, fetch/rebase, and push |
-| `/gitsync push [message]` | Commit and push without pulling |
+| `/gitsync sync "<message>"` | Commit, fetch/rebase, and push |
+| `/gitsync push "<message>"` | Commit and push without pulling |
 | `/gitsync pull` | Fetch and integrate remote changes |
 
-The optional `message` becomes the commit subject for the changes that run commits. Without it the automatic `pi config: auto-sync from <hostname>` subject is used. `/gitsync pull` and automatic syncs always use the automatic subject.
+`sync` and `push` require a `message` wrapped in double quotes. It becomes the commit subject verbatim, for example `"this is a test message"` produces the subject `this is a test message`. Pass `""` to use the automatic `pi config: auto-sync from <hostname>` subject. `/gitsync pull` and automatic syncs always use the automatic subject.
 
 ## Security model
 
@@ -108,7 +108,7 @@ Create `~/.pi/agent/git-sync.jsonc`:
 }
 ```
 
-Unsafe extra paths (secrets, cache names, absolute paths, or `..`) are rejected. Set `autoSyncOnSessionStart` to `false` to keep pi from syncing when a session starts, so temporary edits to synced files stay local until you run `/gitsync sync`. Set `syncOnSessionShutdown` to `false` to skip the best-effort commit and push when a session ends, so every sync happens only when you start a session or run `/gitsync sync`. Both default to `true`. Set `includeHostname` to `false` to omit the machine hostname from automatic commit messages. `machineLocalSettings` replaces the default list when set; it accepts top-level keys only, and `[]` disables stripping (the filter still normalizes committed JSON formatting). Useful candidates include `shellPath`, `externalEditor`, `npmCommand`, `sessionDir`, and `trackingId`. `nodePath` is optional and only needed when pi runs as a bundled executable and Node.js is not on `PATH`, or to pin a specific interpreter for the `settings.json` filter.
+Unsafe extra paths (secrets, cache names, absolute paths, or `..`) are rejected. Set `autoSyncOnSessionStart` to `false` to keep pi from syncing when a session starts, so temporary edits to synced files stay local until you run `/gitsync sync "<message>"`. Set `syncOnSessionShutdown` to `false` to skip the best-effort commit and push when a session ends, so every sync happens only when you start a session or run `/gitsync sync "<message>"`. Both default to `true`. Set `includeHostname` to `false` to omit the machine hostname from automatic commit messages. `machineLocalSettings` replaces the default list when set; it accepts top-level keys only, and `[]` disables stripping (the filter still normalizes committed JSON formatting). Useful candidates include `shellPath`, `externalEditor`, `npmCommand`, `sessionDir`, and `trackingId`. `nodePath` is optional and only needed when pi runs as a bundled executable and Node.js is not on `PATH`, or to pin a specific interpreter for the `settings.json` filter.
 
 ## Conflicts and uninstall
 

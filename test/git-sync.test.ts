@@ -111,8 +111,16 @@ test("init, link, and sync round-trip without network", async () => {
     path.join(b.dir, "settings.json"),
     '{"machine":"updated"}',
   );
-  await runSync(ctx, { auto: false, push: true }, { dir: b.dir, gh: fakeGh() });
-  await runSync(ctx, { auto: false, push: true }, { dir: a.dir, gh: fakeGh() });
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "" },
+    { dir: b.dir, gh: fakeGh() },
+  );
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "" },
+    { dir: a.dir, gh: fakeGh() },
+  );
   assert.deepEqual(
     JSON.parse(await fs.readFile(path.join(a.dir, "settings.json"), "utf8")),
     { machine: "updated" },
@@ -142,7 +150,7 @@ test("staging guard refuses secrets even when manually force-added", async () =>
     a.dir,
   );
   await assert.rejects(
-    () => commitLocalChanges({ dir: a.dir }),
+    () => commitLocalChanges({ dir: a.dir }, ""),
     /sensitive paths: .*auth\.json.*extensions\/secrets\/api-keys\.json/s,
   );
   assert.deepEqual(await stagedSecretFiles(a.dir), []);
@@ -186,7 +194,7 @@ test("sync refuses a parent repo when the agent dir is not a repo", async () => 
   let warned = "";
   await runSync(
     ctx,
-    { auto: false, push: true },
+    { auto: false, push: true, message: "" },
     {
       dir,
       gh: fakeGh(),
@@ -388,7 +396,7 @@ test("JSONC config drives rate limit, hostname, warnings, and extra paths", asyn
       .catch(() => false);
     assert.equal(ignored, false, `expected synced: ${tracked}`);
   }
-  await commitLocalChanges({ dir: a.dir });
+  await commitLocalChanges({ dir: a.dir }, "");
   assert.equal(
     (await sh("git", ["log", "-1", "--format=%s"], a.dir)).stdout.trim(),
     "pi config: auto-sync",
@@ -441,7 +449,7 @@ test("syncOnSessionShutdown: false disables the shutdown commit and push", async
   assert.equal(await shouldSyncOnShutdown({ dir: a.dir }), false);
 });
 
-test("/gitsync sync and push take a commit message argument", async () => {
+test("/gitsync sync and push require a double-quoted commit message", async () => {
   const a = await machine("commit-message");
   const remote = await bare(a.root);
   await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
@@ -459,15 +467,30 @@ test("/gitsync sync and push take a commit message argument", async () => {
   process.env.PI_CODING_AGENT_DIR = a.dir;
   const subject = async () =>
     (await sh("git", ["log", "-1", "--format=%s"], a.dir)).stdout.trim();
+  const notes: string[] = [];
+  const ui = {
+    hasUI: true,
+    ui: { setStatus() {}, notify: (text: string) => notes.push(text) },
+  };
   try {
     await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules one\n");
-    await handler("sync 调整全局规则", ctx);
+    await handler('sync "调整全局规则"', ui);
     assert.equal(await subject(), "调整全局规则");
     await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules two\n");
-    await handler("push 只推送这次修改", ctx);
+    await handler('push "只推送这次修改"', ui);
     assert.equal(await subject(), "只推送这次修改");
     await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules three\n");
-    await handler("sync", ctx);
+    await handler('sync "this is a test message"', ui);
+    assert.equal(await subject(), "this is a test message");
+    await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules four\n");
+    await handler("sync", ui);
+    assert.equal(await subject(), "this is a test message");
+    assert.match(notes.at(-1) ?? "", /\/gitsync sync requires a commit message/);
+    await handler("sync 没有引号", ui);
+    assert.equal(await subject(), "this is a test message");
+    assert.match(notes.at(-1) ?? "", /wrapped in double quotes/);
+    await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules five\n");
+    await handler('push ""', ui);
     assert.match(await subject(), /^pi config: auto-sync from /);
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -515,7 +538,7 @@ test("machine-local filter strips committed settings and preserves local values"
   );
   await runSync(
     ctx,
-    { auto: false, push: false },
+    { auto: false, push: false, message: "" },
     { dir: a.dir, gh: fakeGh() },
   );
   assert.equal((await sh("git", ["rev-parse", "HEAD"], a.dir)).stdout, before);
@@ -528,7 +551,7 @@ test("machine-local filter strips committed settings and preserves local values"
 test("filter passes malformed settings through byte-identically", async () => {
   const a = await machine("filter-raw");
   await sh("git", ["init", "-b", "main"], a.dir);
-  await commitLocalChanges({ dir: a.dir });
+  await commitLocalChanges({ dir: a.dir }, "");
   const script = path.join(a.dir, ".git-sync", "filter.mjs"),
     raw = Buffer.from("{ broken\n");
   const run = (mode: string) =>
@@ -565,7 +588,7 @@ test("machineLocalSettings replaces defaults and rejects invalid entries", async
   });
   assert.deepEqual(config.machineLocalSettings, ["theme"]);
   assert.match(warning, /invalid machineLocalSettings/);
-  await commitLocalChanges({ dir: a.dir });
+  await commitLocalChanges({ dir: a.dir }, "");
   const blob = (await sh("git", ["show", "HEAD:settings.json"], a.dir)).stdout;
   assert.doesNotMatch(blob, /"theme"/);
   assert.match(blob, /lastChangelogVersion/);
@@ -599,7 +622,11 @@ test("machine-local values stay per machine while portable settings sync", async
     path.join(b.dir, "settings.json"),
     JSON.stringify({ ...linked, theme: "solar" }, null, 2) + "\n",
   );
-  await runSync(ctx, { auto: false, push: true }, { dir: b.dir, gh: fakeGh() });
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "" },
+    { dir: b.dir, gh: fakeGh() },
+  );
   assert.doesNotMatch(
     (await sh("git", ["show", "HEAD:settings.json"], b.dir)).stdout,
     /lastChangelogVersion/,
@@ -612,7 +639,11 @@ test("machine-local values stay per machine while portable settings sync", async
     JSON.stringify({ ...drifted, lastChangelogVersion: "0.80.7" }, null, 2) +
     "\n",
   );
-  await runSync(ctx, { auto: false, push: true }, { dir: a.dir, gh: fakeGh() });
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "" },
+    { dir: a.dir, gh: fakeGh() },
+  );
   const pulled = JSON.parse(
     await fs.readFile(path.join(a.dir, "settings.json"), "utf8"),
   );
@@ -649,7 +680,11 @@ test("a machine without the filter fails open and filtered machines keep their v
     (await sh("git", ["show", "HEAD:settings.json"], raw)).stdout,
     /9\.9\.9/,
   );
-  await runSync(ctx, { auto: false, push: true }, { dir: a.dir, gh: fakeGh() });
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "" },
+    { dir: a.dir, gh: fakeGh() },
+  );
   const merged = JSON.parse(
     await fs.readFile(path.join(a.dir, "settings.json"), "utf8"),
   );
@@ -711,7 +746,7 @@ test("bundled pi never registers itself as the git filter and nodePath repairs a
     path.join(a.dir, "git-sync.jsonc"),
     JSON.stringify({ nodePath: process.execPath }),
   );
-  await commitLocalChanges({ dir: a.dir, runtime });
+  await commitLocalChanges({ dir: a.dir, runtime }, "");
   assert.match(
     (await sh("git", ["config", "--get", "filter.pi-config-sync.clean"], a.dir))
       .stdout,
@@ -775,7 +810,7 @@ test("extensions in nested subfolders sync, and sync warns about what git cannot
   const warnings: string[] = [];
   await runSync(
     ctx,
-    { auto: false, push: true },
+    { auto: false, push: true, message: "" },
     {
       dir: a.dir,
       gh: fakeGh(),
@@ -818,7 +853,7 @@ test("extensions in nested subfolders sync, and sync warns about what git cannot
   );
   await runSync(
     ctx,
-    { auto: false, push: true },
+    { auto: false, push: true, message: "" },
     {
       dir: a.dir,
       gh: fakeGh(),
