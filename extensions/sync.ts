@@ -19,7 +19,7 @@ export async function runSync(
 		auto: boolean;
 		push: boolean;
 		skipPull?: boolean;
-		message: string;
+		message: string | (() => Promise<string>);
 	},
 	deps?: Deps,
 ) {

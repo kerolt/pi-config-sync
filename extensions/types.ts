@@ -5,7 +5,9 @@ import type {
 
 export interface GitSyncConfig {
   autoSyncIntervalMinutes?: number;
+  autoSyncModel?: string;
   autoSyncOnSessionStart?: boolean;
+  prompt?: string;
   syncOnSessionShutdown?: boolean;
   extraPaths?: string[];
   includeHostname?: boolean;

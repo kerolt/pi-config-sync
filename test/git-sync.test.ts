@@ -13,6 +13,7 @@ import gitSync, {
   findOnPath,
   isDenied,
   readConfig,
+  resolveAutoModel,
   runInit,
   runLink,
   runSync,
@@ -867,4 +868,224 @@ test("extensions in nested subfolders sync, and sync warns about what git cannot
     2,
     "gap warnings are reported once per session",
   );
+});
+
+function modelContext(
+  reply: string,
+  options: { catalogue?: string[]; stopReason?: string; errorMessage?: string } = {},
+) {
+  const requests: Array<{ content: string; reasoning?: string }> = [];
+  const found: string[] = [];
+  const notes: string[] = [];
+  const model = { provider: "test", id: "test-model" };
+  const catalogue = options.catalogue ?? [];
+  const ctx = {
+    hasUI: true,
+    ui: {
+      setStatus() {},
+      notify(text: string) {
+        notes.push(text);
+      },
+    },
+    model,
+    thinkingLevel: "high",
+    modelRegistry: {
+      find(provider: string, id: string) {
+        found.push(`${provider}/${id}`);
+        return catalogue.includes(`${provider}/${id}`) ? { provider, id } : undefined;
+      },
+      hasConfiguredAuth: () => true,
+      streamSimple(
+        _model: unknown,
+        context: { messages: Array<{ content: string }> },
+        requestOptions?: { reasoning?: string },
+      ) {
+        requests.push({
+          content: context.messages[0]!.content,
+          reasoning: requestOptions?.reasoning,
+        });
+        return {
+          result: async () => ({
+            stopReason: options.stopReason ?? "stop",
+            errorMessage: options.errorMessage,
+            content: [{ type: "text", text: reply }],
+          }),
+        };
+      },
+    },
+  };
+  return { ctx, requests, found, notes };
+}
+
+function commandHandler() {
+  const handlers: {
+    command?: (args: string, ctx: unknown) => Promise<void>;
+  } = {};
+  gitSync({
+    registerCommand: (
+      _name: string,
+      definition: { handler: (args: string, ctx: unknown) => Promise<void> },
+    ) => {
+      handlers.command = definition.handler;
+    },
+    on: () => {},
+  } as never);
+  assert.ok(handlers.command);
+  return handlers.command;
+}
+
+async function withAgentDir<T>(dir: string, fn: () => Promise<T>) {
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+}
+
+test("/gitsync auto-sync commits with a model-generated message", async () => {
+  const a = await machine("auto-command");
+  const remote = await bare(a.root);
+  await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ prompt: "使用中文标题，不超过 72 个字符" }),
+  );
+  const { ctx: modelCtx, requests, found, notes } = modelContext(
+    "feat: 调整全局规则",
+  );
+  const handler = commandHandler();
+  const subject = async () =>
+    (await sh("git", ["log", "-1", "--format=%s"], a.dir)).stdout.trim();
+  await withAgentDir(a.dir, async () => {
+    await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules auto\n");
+    await handler("auto-sync", modelCtx);
+    assert.equal(await subject(), "feat: 调整全局规则");
+    assert.equal(requests.length, 1);
+    assert.match(requests[0]!.content, /使用中文标题/);
+    assert.match(requests[0]!.content, /AGENTS\.md/);
+    assert.equal(requests[0]!.reasoning, undefined);
+    assert.deepEqual(found, [], "the session model is used when nothing is configured");
+    assert.equal(
+      (await sh("git", ["log", "-1", "--format=%s", "main"], remote)).stdout.trim(),
+      "feat: 调整全局规则",
+    );
+
+    await handler("auto-sync now", modelCtx);
+    assert.match(notes.at(-1) ?? "", /auto-sync takes no arguments/);
+    assert.equal(await subject(), "feat: 调整全局规则");
+  });
+});
+
+test("auto-sync resolves the model from config, settings, then the session", async () => {
+  const a = await machine("auto-model");
+  const { ctx: modelCtx, found } = modelContext("x", {
+    catalogue: [
+      "openrouter/vendor/model",
+      "custom/override",
+      "test/test-model",
+    ],
+  });
+  await fs.writeFile(
+    path.join(a.dir, "settings.json"),
+    JSON.stringify({ defaultProvider: "openrouter", defaultModel: "vendor/model" }),
+  );
+  const fromSettings = await resolveAutoModel(modelCtx as never, { dir: a.dir });
+  assert.deepEqual(fromSettings, {
+    provider: "openrouter",
+    id: "vendor/model",
+  });
+
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ autoSyncModel: "custom/override" }),
+  );
+  const fromConfig = await resolveAutoModel(modelCtx as never, { dir: a.dir });
+  assert.deepEqual(fromConfig, { provider: "custom", id: "override" });
+
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ autoSyncModel: "missing/model" }),
+  );
+  await assert.rejects(
+    () => resolveAutoModel(modelCtx as never, { dir: a.dir }),
+    /autoSyncModel "missing\/model" was not found/,
+  );
+
+  await fs.rm(path.join(a.dir, "git-sync.jsonc"));
+  await fs.writeFile(path.join(a.dir, "settings.json"), "{}");
+  const callsBefore = found.length;
+  const fromSession = await resolveAutoModel(modelCtx as never, { dir: a.dir });
+  assert.deepEqual(fromSession, { provider: "test", id: "test-model" });
+  assert.equal(found.length, callsBefore, "the session model needs no lookup");
+});
+
+test("auto-sync does not call the model when nothing is staged", async () => {
+  const a = await machine("auto-clean");
+  const remote = await bare(a.root);
+  await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
+  const { ctx: modelCtx, requests, notes } = modelContext("feat: unused");
+  const handler = commandHandler();
+  await withAgentDir(a.dir, async () => {
+    await handler("auto-sync", modelCtx);
+    assert.equal(requests.length, 0);
+    assert.match(notes.at(-1) ?? "", /already up to date/);
+  });
+});
+
+test("auto-sync leaves the repository untouched when the model fails", async () => {
+  const a = await machine("auto-fail");
+  const remote = await bare(a.root);
+  await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
+  const { ctx: modelCtx, notes } = modelContext("ignored", {
+    stopReason: "error",
+    errorMessage: "provider unavailable",
+  });
+  const handler = commandHandler();
+  const head = (await sh("git", ["rev-parse", "HEAD"], a.dir)).stdout;
+  await withAgentDir(a.dir, async () => {
+    await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules failing\n");
+    await handler("auto-sync", modelCtx);
+    assert.match(notes.at(-1) ?? "", /provider unavailable/);
+  });
+  assert.equal((await sh("git", ["rev-parse", "HEAD"], a.dir)).stdout, head);
+});
+
+test("config accepts autoSyncModel and prompt and rejects non-string values", async () => {
+  const a = await machine("auto-config");
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ autoSyncModel: "anthropic/claude-sonnet-4-5", prompt: "用中文" }),
+  );
+  const config = await readConfig({ dir: a.dir });
+  assert.equal(config.autoSyncModel, "anthropic/claude-sonnet-4-5");
+  assert.equal(config.prompt, "用中文");
+
+  const warnings: string[] = [];
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ autoSyncModel: 42, prompt: 42 }),
+  );
+  const invalid = await readConfig(
+    {
+      dir: a.dir,
+      notify: (text, level) => {
+        if (level === "warning") warnings.push(text);
+      },
+    },
+    ctx,
+  );
+  assert.equal(invalid.autoSyncModel, undefined);
+  assert.equal(invalid.prompt, undefined);
+  assert.equal(warnings.length, 2);
+
+  await fs.writeFile(
+    path.join(a.dir, "git-sync.jsonc"),
+    JSON.stringify({ autoSyncModel: "", prompt: "  " }),
+  );
+  const empty = await readConfig({ dir: a.dir }, ctx);
+  assert.equal(empty.autoSyncModel, undefined);
+  assert.equal(empty.prompt, undefined);
 });

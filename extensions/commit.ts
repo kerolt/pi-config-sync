@@ -24,7 +24,7 @@ export async function prepareCommit(deps?: Deps, ctx?: Ctx) {
 
 export async function commitLocalChanges(
 	deps: Deps | undefined,
-	subject: string,
+	subject: string | (() => Promise<string>),
 	ctx?: Ctx,
 ) {
 	const dir = dirOf(deps);
@@ -49,10 +49,12 @@ export async function commitLocalChanges(
 	if (!(await git(["diff", "--cached", "--name-only"], dir)).stdout.trim())
 		return false;
 	const config = await readConfig(deps, ctx);
+	const explicit =
+		typeof subject === "function" ? await subject() : subject;
 	const suffix =
 		config.includeHostname === false ? "" : ` from ${os.hostname()}`;
 	await git(
-		["commit", "-m", subject || `pi config: auto-sync${suffix}`],
+		["commit", "-m", explicit || `pi config: auto-sync${suffix}`],
 		dir,
 	);
 	return true;

@@ -71,6 +71,29 @@ export async function readConfig(
 					`${dir}|machineKeys`,
 				);
 		}
+		let autoSyncModel: string | undefined;
+		if (raw.autoSyncModel !== undefined) {
+			if (typeof raw.autoSyncModel === "string")
+				autoSyncModel = raw.autoSyncModel.trim() || undefined;
+			else
+				warnOnce(
+					ctx,
+					"git-sync: invalid autoSyncModel was ignored",
+					deps,
+					`${dir}|autoSyncModel`,
+				);
+		}
+		let prompt: string | undefined;
+		if (raw.prompt !== undefined) {
+			if (typeof raw.prompt === "string") prompt = raw.prompt.trim() || undefined;
+			else
+				warnOnce(
+					ctx,
+					"git-sync: invalid prompt was ignored",
+					deps,
+					`${dir}|prompt`,
+				);
+		}
 		let nodePath: string | undefined;
 		if (raw.nodePath !== undefined) {
 			if (typeof raw.nodePath === "string" && raw.nodePath.trim() !== "")
@@ -83,7 +106,14 @@ export async function readConfig(
 					`${dir}|nodePath`,
 				);
 		}
-		return { ...raw, extraPaths: extras, machineLocalSettings, nodePath };
+		return {
+			...raw,
+			extraPaths: extras,
+			machineLocalSettings,
+			autoSyncModel,
+			prompt,
+			nodePath,
+		};
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
 		warnOnce(

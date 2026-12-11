@@ -1,6 +1,6 @@
 {
   "name": "pi-config-sync",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kerolt/pi-config-sync.git"
@@ -24,9 +24,9 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
-    "typescript": "^5",
+    "@earendil-works/pi-coding-agent": "^1.9.1",
     "@types/node": "^22.19.19",
-    "@earendil-works/pi-coding-agent": "*"
+    "typescript": "^5"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

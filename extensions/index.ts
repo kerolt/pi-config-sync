@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { generateCommitMessage } from "./auto-message.ts";
 import { runInit, runLink, showStatus } from "./commands.ts";
 import { commitLocalChanges, prepareCommit } from "./commit.ts";
 import { bestEffortPush } from "./push.ts";
@@ -11,6 +12,7 @@ import {
 import { runSync } from "./sync.ts";
 import { message, notify } from "./util.ts";
 
+export * from "./auto-message.ts";
 export * from "./commands.ts";
 export * from "./commit.ts";
 export * from "./config.ts";
@@ -39,9 +41,17 @@ function parseCommitMessage(arg: string) {
 export default function gitSync(pi: ExtensionAPI) {
 	pi.registerCommand("gitsync", {
 		description:
-			"Securely sync pi config (init, link, status, sync, push, pull)",
+			"Securely sync pi config (init, link, status, sync, auto-sync, push, pull)",
 		getArgumentCompletions: (prefix) => {
-			const entries = ["init", "link", "status", "sync", "push", "pull"]
+			const entries = [
+				"init",
+				"link",
+				"status",
+				"sync",
+				"auto-sync",
+				"push",
+				"pull",
+			]
 				.map((value) => ({ value, label: value }))
 				.filter((x) => x.value.startsWith(prefix.trim()));
 			return entries.length ? entries : null;
@@ -54,6 +64,15 @@ export default function gitSync(pi: ExtensionAPI) {
 					if (command === "init") return runInit(arg, ctx);
 					if (command === "link") return runLink(arg, ctx);
 					if (command === "status") return showStatus(ctx);
+					if (command === "auto-sync") {
+						if (rest.length)
+							throw new Error("/gitsync auto-sync takes no arguments");
+						return runSync(ctx, {
+							auto: false,
+							push: true,
+							message: () => generateCommitMessage(ctx),
+						});
+					}
 					if (command === "sync" || command === "push") {
 						if (!rest.length)
 							throw new Error(
@@ -69,7 +88,7 @@ export default function gitSync(pi: ExtensionAPI) {
 					if (command === "pull")
 						return runSync(ctx, { auto: false, push: false, message: "" });
 					throw new Error(
-						"Unknown command. Usage: /gitsync [init|link|status|sync|push|pull] <double-quoted message for sync and push>",
+						"Unknown command. Usage: /gitsync [init|link|status|sync|auto-sync|push|pull] <double-quoted message for sync and push>",
 					);
 				});
 			} catch (error) {
