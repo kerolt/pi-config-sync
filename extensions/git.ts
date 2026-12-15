@@ -104,18 +104,31 @@ export async function fetchOrigin(dir: string) {
 	}
 }
 
+async function unmergedPaths(dir: string) {
+	const { stdout } = await git(
+		["diff", "--name-only", "--diff-filter=U", "-z"],
+		dir,
+	);
+	return stdout.split("\0").filter(Boolean);
+}
+
 export async function integrate(upstream: string, dir: string) {
 	try {
-		await git(["merge", "--ff-only", upstream], dir);
-		return true;
-	} catch { }
-	try {
-		await git(["rebase", upstream], dir);
-		return true;
+		await git(["merge", "--ff-only", "--autostash", upstream], dir);
 	} catch {
 		try {
-			await git(["rebase", "--abort"], dir);
-		} catch { }
-		return false;
+			await git(["rebase", "--autostash", upstream], dir);
+		} catch {
+			try {
+				await git(["rebase", "--abort"], dir);
+			} catch { }
+			return false;
+		}
 	}
+	const unmerged = await unmergedPaths(dir);
+	if (unmerged.length)
+		throw new Error(
+			`local changes stashed for the update conflict in ${unmerged.join(", ")}; resolve the conflicts, then drop the stash`,
+		);
+	return true;
 }

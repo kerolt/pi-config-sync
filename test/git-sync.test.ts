@@ -499,6 +499,99 @@ test("/gitsync sync and push require a double-quoted commit message", async () =
   }
 });
 
+test("/gitsync pull integrates remote changes and keeps local edits uncommitted", async () => {
+  const a = await machine("pull-a"),
+    remote = await bare(a.root);
+  await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
+  const b = await machine("pull-b");
+  await runLink(remote, ctx, { dir: b.dir, gh: fakeGh() });
+  await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules from a\n");
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "publish rules" },
+    { dir: a.dir, gh: fakeGh() },
+  );
+
+  const head = async (dir: string) =>
+    (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
+  await fs.writeFile(
+    path.join(b.dir, "extensions", "foo.ts"),
+    "export const local = 1;\n",
+  );
+
+  type Handler = (args: string, ctx: unknown) => Promise<void>;
+  const handlers: { command?: Handler } = {};
+  gitSync({
+    registerCommand: (_name: string, definition: { handler: Handler }) => {
+      handlers.command = definition.handler;
+    },
+    on: () => {},
+  } as never);
+  const pull = handlers.command;
+  assert.ok(pull);
+
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = b.dir;
+  const notes: string[] = [];
+  try {
+    await pull("pull", {
+      hasUI: true,
+      ui: {
+        setStatus() {},
+        notify: (text: string) => notes.push(text),
+      },
+    });
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+
+  assert.equal(
+    await head(b.dir),
+    (
+      await sh("git", ["rev-parse", "origin/main"], b.dir)
+    ).stdout.trim(),
+  );
+  assert.equal(
+    (await sh("git", ["log", "-1", "--format=%s"], b.dir)).stdout.trim(),
+    "publish rules",
+  );
+  assert.equal(
+    await fs.readFile(path.join(b.dir, "AGENTS.md"), "utf8"),
+    "rules from a\n",
+  );
+  assert.equal(
+    await fs.readFile(path.join(b.dir, "extensions", "foo.ts"), "utf8"),
+    "export const local = 1;\n",
+  );
+  assert.match((await sh("git", ["status", "--porcelain"], b.dir)).stdout, /extensions\/foo\.ts/);
+  assert.match(notes.at(-1) ?? "", /pulled updates/);
+});
+
+test("pull reports stashed edits that conflict with incoming updates", async () => {
+  const a = await machine("pull-conflict-a"),
+    remote = await bare(a.root);
+  await runInit(remote, ctx, { dir: a.dir, gh: fakeGh() });
+  const b = await machine("pull-conflict-b");
+  await runLink(remote, ctx, { dir: b.dir, gh: fakeGh() });
+  await fs.writeFile(path.join(a.dir, "AGENTS.md"), "rules from a\n");
+  await runSync(
+    ctx,
+    { auto: false, push: true, message: "publish rules" },
+    { dir: a.dir, gh: fakeGh() },
+  );
+  await fs.writeFile(path.join(b.dir, "AGENTS.md"), "rules from b\n");
+  await assert.rejects(
+    () =>
+      runSync(
+        ctx,
+        { auto: false, push: false, skipCommit: true, message: "" },
+        { dir: b.dir, gh: fakeGh() },
+      ),
+    /conflict in AGENTS\.md/,
+  );
+});
+
 test("machine-local filter strips committed settings and preserves local values", async () => {
   const a = await machine("machine-a"),
     remote = await bare(a.root);

@@ -19,6 +19,7 @@ export async function runSync(
 		auto: boolean;
 		push: boolean;
 		skipPull?: boolean;
+		skipCommit?: boolean;
 		message: string | (() => Promise<string>);
 	},
 	deps?: Deps,
@@ -46,7 +47,10 @@ export async function runSync(
 				deps,
 			);
 		const changed: string[] = [];
-		if (await commitLocalChanges(deps, options.message, ctx))
+		if (
+			!options.skipCommit &&
+			(await commitLocalChanges(deps, options.message, ctx))
+		)
 			changed.push("committed local changes");
 		for (const line of gapMessages(
 			await syncGaps(dir, await readConfig(deps, ctx)),

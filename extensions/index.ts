@@ -86,7 +86,12 @@ export default function gitSync(pi: ExtensionAPI) {
 						});
 					}
 					if (command === "pull")
-						return runSync(ctx, { auto: false, push: false, message: "" });
+						return runSync(ctx, {
+							auto: false,
+							push: false,
+							skipCommit: true,
+							message: "",
+						});
 					throw new Error(
 						"Unknown command. Usage: /gitsync [init|link|status|sync|auto-sync|push|pull] <double-quoted message for sync and push>",
 					);

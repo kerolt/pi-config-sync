@@ -44,7 +44,7 @@ The filter is fail-open: a checkout on a machine without pi-config-sync still wo
 
 The filter script runs under the Node.js that runs pi. When pi ships as a single bundled executable (for example through mise), that executable cannot run the script, so the package uses the first `node` found on `PATH` instead and falls back to a disabled filter with a warning. Set `nodePath` in `git-sync.jsonc` to pin a specific Node.js binary; the git filter configuration is corrected on the next sync.
 
-Commits look like `pi config: auto-sync from <hostname>`. `/gitsync sync` and `/gitsync push` require a message wrapped in double quotes, which becomes the commit subject verbatim (quotes removed), for example `"this is a test message"`; `""` keeps the automatic subject. `/gitsync auto-sync` takes no arguments: it sends the staged diff to a model, uses the returned text as the commit subject, then commits, fetches and rebases, and pushes. The model comes from `autoSyncModel` when set, otherwise from `defaultProvider` and `defaultModel` in `settings.json`, otherwise from the model active in the current session; the bundled default format requirement asks for Conventional Commits, and `prompt` replaces that requirement. The request uses no thinking, because writing a commit message is a simple task. Empty string values for `autoSyncModel` and `prompt` count as unset, and the request is sent only after the secret guard has approved the staged paths. A missing model, missing credentials, or a failed request aborts before anything is committed. Concurrent pi sessions coordinate through a pid-liveness lock, subagent child processes never sync, and a diverged repo aborts the rebase and asks you to resolve manually — nothing is ever forced.
+Commits look like `pi config: auto-sync from <hostname>`. `/gitsync sync` and `/gitsync push` require a message wrapped in double quotes, which becomes the commit subject verbatim (quotes removed), for example `"this is a test message"`; `""` keeps the automatic subject. `/gitsync pull` never commits or pushes: it only fetches and integrates remote changes, keeping local uncommitted edits in the working tree. `/gitsync auto-sync` takes no arguments: it sends the staged diff to a model, uses the returned text as the commit subject, then commits, fetches and rebases, and pushes. The model comes from `autoSyncModel` when set, otherwise from `defaultProvider` and `defaultModel` in `settings.json`, otherwise from the model active in the current session; the bundled default format requirement asks for Conventional Commits, and `prompt` replaces that requirement. The request uses no thinking, because writing a commit message is a simple task. Empty string values for `autoSyncModel` and `prompt` count as unset, and the request is sent only after the secret guard has approved the staged paths. A missing model, missing credentials, or a failed request aborts before anything is committed. Concurrent pi sessions coordinate through a pid-liveness lock, subagent child processes never sync, and a diverged repo aborts the rebase and asks you to resolve manually — nothing is ever forced.
 
 ## Commands
 
@@ -56,9 +56,9 @@ Commits look like `pi config: auto-sync from <hostname>`. `/gitsync sync` and `/
 | `/gitsync sync "<message>"` | Commit, fetch/rebase, and push |
 | `/gitsync auto-sync` | Let a model write the commit message, then commit, fetch/rebase, and push |
 | `/gitsync push "<message>"` | Commit and push without pulling |
-| `/gitsync pull` | Fetch and integrate remote changes |
+| `/gitsync pull` | Fetch and integrate remote changes without committing or pushing |
 
-`sync` and `push` require a `message` wrapped in double quotes. It becomes the commit subject verbatim, for example `"this is a test message"` produces the subject `this is a test message`. Pass `""` to use the automatic `pi config: auto-sync from <hostname>` subject. `/gitsync pull` and automatic syncs always use the automatic subject.
+`sync` and `push` require a `message` wrapped in double quotes. It becomes the commit subject verbatim, for example `"this is a test message"` produces the subject `this is a test message`. Pass `""` to use the automatic `pi config: auto-sync from <hostname>` subject. Automatic syncs always use the automatic subject.
 
 ## Security model
 
@@ -122,6 +122,8 @@ cd ~/.pi/agent
 git status
 git pull --rebase
 ```
+
+`/gitsync pull` does not commit, so uncommitted edits are stashed for the update and restored afterwards. When a stashed edit conflicts with an incoming change, pull reports the conflicting paths and leaves the conflicts in the working tree; the stash entry remains until you resolve them and run `git stash drop`.
 
 Remove the package with `pi remove git:github.com/kerolt/pi-config-sync`. Your local repository and remote remain until you delete them yourself.
 
